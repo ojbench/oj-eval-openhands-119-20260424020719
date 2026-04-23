@@ -45,61 +45,45 @@ struct LiveInterval {
     Location* location = nullptr;
 };
 
+struct IntervalCompare {
+    bool operator()(const LiveInterval* a, const LiveInterval* b) const {
+        if (a->endpoint != b->endpoint) {
+            return a->endpoint < b->endpoint;
+        }
+        return a < b;
+    }
+};
+
 class LinearScanRegisterAllocator {
 private:
     int regNum;
     std::vector<int> freeRegs;
-    std::vector<LiveInterval*> active;
+    std::set<LiveInterval*, IntervalCompare> active;
     
     void expireOldIntervals(LiveInterval& i) {
-        std::vector<LiveInterval*> newActive;
+        std::vector<LiveInterval*> toRemove;
         for (LiveInterval* interval : active) {
             if (interval->endpoint >= i.startpoint) {
-                newActive.push_back(interval);
-            } else {
-                freeRegs.push_back(interval->location->getId());
+                break;
             }
+            toRemove.push_back(interval);
+            freeRegs.push_back(interval->location->getId());
         }
-        active = newActive;
+        for (LiveInterval* interval : toRemove) {
+            active.erase(interval);
+        }
     }
     
     void spillAtInterval(LiveInterval& i) {
-        LiveInterval* spill = &i;
+        LiveInterval* spill = *active.rbegin();
         
-        for (LiveInterval* interval : active) {
-            if (interval->endpoint > spill->endpoint) {
-                spill = interval;
-            }
-        }
-        
-        if (spill == &i) {
-            i.location = new StackSlot();
-        } else {
+        if (spill->endpoint > i.endpoint) {
             i.location = spill->location;
             spill->location = new StackSlot();
-            
-            std::vector<LiveInterval*> newActive;
-            for (LiveInterval* interval : active) {
-                if (interval != spill) {
-                    newActive.push_back(interval);
-                }
-            }
-            newActive.push_back(&i);
-            
-            std::vector<LiveInterval*> sortedActive;
-            while (!newActive.empty()) {
-                LiveInterval* minInterval = newActive[0];
-                int minIdx = 0;
-                for (int j = 1; j < newActive.size(); j++) {
-                    if (newActive[j]->endpoint < minInterval->endpoint) {
-                        minInterval = newActive[j];
-                        minIdx = j;
-                    }
-                }
-                sortedActive.push_back(minInterval);
-                newActive.erase(newActive.begin() + minIdx);
-            }
-            active = sortedActive;
+            active.erase(spill);
+            active.insert(&i);
+        } else {
+            i.location = new StackSlot();
         }
     }
     
@@ -126,23 +110,7 @@ public:
                 int reg = freeRegs.back();
                 freeRegs.pop_back();
                 interval.location = new Register(reg);
-                active.push_back(&interval);
-                
-                std::vector<LiveInterval*> sortedActive;
-                std::vector<LiveInterval*> temp = active;
-                while (!temp.empty()) {
-                    LiveInterval* minInterval = temp[0];
-                    int minIdx = 0;
-                    for (int j = 1; j < temp.size(); j++) {
-                        if (temp[j]->endpoint < minInterval->endpoint) {
-                            minInterval = temp[j];
-                            minIdx = j;
-                        }
-                    }
-                    sortedActive.push_back(minInterval);
-                    temp.erase(temp.begin() + minIdx);
-                }
-                active = sortedActive;
+                active.insert(&interval);
             } else {
                 spillAtInterval(interval);
             }
